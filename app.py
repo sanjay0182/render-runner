@@ -26,6 +26,7 @@ pre{background:#000;border:1px solid #333;padding:10px;white-space:pre-wrap;word
 <h3>Python Runner</h3>
 <input type="password" id="pw" placeholder="Password">
 <input id="pkgs" placeholder="pip packages (space se alag): requests flask">
+<select id="mode" style="width:100%;padding:8px;margin:4px 0;background:#1c1c1c;color:#eee;border:1px solid #444;border-radius:6px"><option value="py">Python code</option><option value="sh">Shell command (curl, python file.py, etc.)</option></select>
 <textarea id="code" placeholder="print('hello')"></textarea>
 <button onclick="runJob()">Run</button>
 <button class="r" onclick="stopJob()">Stop</button>
@@ -40,12 +41,13 @@ const $ = id => document.getElementById(id);
 $('pw').value = localStorage.getItem('pw') || '';
 $('code').value = localStorage.getItem('code') || '';
 $('pkgs').value = localStorage.getItem('pkgs') || '';
+$('mode').value = localStorage.getItem('mode') || 'py';
 const H = () => ({'X-Pw': $('pw').value});
 async function api(path, opt) { opt = opt || {}; opt.headers = Object.assign(H(), opt.headers || {}); return fetch(path, opt); }
 async function runJob() {
-  localStorage.setItem('pw', $('pw').value); localStorage.setItem('code', $('code').value); localStorage.setItem('pkgs', $('pkgs').value);
+  localStorage.setItem('pw', $('pw').value); localStorage.setItem('code', $('code').value); localStorage.setItem('pkgs', $('pkgs').value); localStorage.setItem('mode', $('mode').value);
   const r = await api('/run', {method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({code: $('code').value, pkgs: $('pkgs').value})});
+    body: JSON.stringify({code: $('code').value, pkgs: $('pkgs').value, mode: $('mode').value})});
   if (r.status != 200) { $('status').textContent = 'Galat password'; return; }
   cur = (await r.json()).id; localStorage.setItem('job', cur); poll();
 }
@@ -92,8 +94,9 @@ def work(jid):
         if j["state"] == "stopped":
             return
         j["state"] = "running"
-        p = subprocess.Popen([sys.executable, "script.py"], cwd=d, stdout=out,
-                             stderr=subprocess.STDOUT, env=env)
+        env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env.get("PATH", "")
+        cmd = ["bash", "script.sh"] if j["mode"] == "sh" else [sys.executable, "script.py"]
+        p = subprocess.Popen(cmd, cwd=d, stdout=out, stderr=subprocess.STDOUT, env=env)
         j["proc"] = p
         try:
             p.wait(timeout=MAX_TIME)
@@ -153,7 +156,7 @@ class H(BaseHTTPRequestHandler):
             return self.reply(404, "{}")
         d = j["dir"]
         if u.path == "/status":
-            files = [f for f in sorted(os.listdir(d)) if f not in ("script.py", "out.txt") and os.path.isfile(os.path.join(d, f))]
+            files = [f for f in sorted(os.listdir(d)) if f not in ("script.py", "script.sh", "out.txt") and os.path.isfile(os.path.join(d, f))]
             el = int((j.get("end") or time.time()) - j["start"])
             return self.reply(200, json.dumps({"state": j["state"], "elapsed": el,
                                                "out": tail(os.path.join(d, "out.txt")), "files": files}))
@@ -177,8 +180,10 @@ class H(BaseHTTPRequestHandler):
             jid = uuid.uuid4().hex[:6]
             d = os.path.join(BASE, jid)
             os.makedirs(d)
-            open(os.path.join(d, "script.py"), "w").write(data.get("code", ""))
-            JOBS[jid] = {"dir": d, "state": "running", "start": time.time(), "pkgs": data.get("pkgs", ""), "proc": None}
+            mode = "sh" if data.get("mode") == "sh" else "py"
+            open(os.path.join(d, "script." + mode), "w").write(data.get("code", ""))
+            JOBS[jid] = {"dir": d, "state": "running", "start": time.time(), "pkgs": data.get("pkgs", ""),
+                         "proc": None, "mode": mode}
             threading.Thread(target=work, args=(jid,), daemon=True).start()
             # sirf last 15 jobs rakho
             for old in sorted(JOBS, key=lambda x: JOBS[x]["start"])[:-15]:
