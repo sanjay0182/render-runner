@@ -40,6 +40,7 @@ const term = new Terminal({fontSize: 14, cursorBlink: true, scrollback: 5000, co
 const fit = new FitAddon.FitAddon();
 term.loadAddon(fit);
 term.open($('term'));
+const dec = new TextDecoder(); let armed = false, tail = '';
 let pos = 0, sid = 0, running = false, ctrl = false, alt = false, queue = Promise.resolve();
 const H = () => ({'X-Pw': $('pw').value});
 const api = (p, o) => { o = o || {}; o.headers = Object.assign(H(), o.headers || {}); return fetch(p, o); };
@@ -65,7 +66,12 @@ async function loop() {
       if (r.status == 401) { running = false; $('top').style.display = 'flex'; term.write('\r\n[galat password]\r\n'); return; }
       const j = await r.json();
       if (j.sid != sid) { term.reset(); sid = j.sid; }
-      if (j.data) { const b = atob(j.data); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); term.write(u); }
+      if (j.data) { const b = atob(j.data); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); term.write(u);
+        tail = (tail + dec.decode(u, {stream: true})).slice(-300);
+        if (armed && /Token \/ full URL/.test(tail)) {
+          armed = false; tail = '';
+          const t = localStorage.getItem('fujitoken'); if (t) send(t + '\r');
+        } }
       pos = j.pos;
     } catch (e) { await new Promise(r => setTimeout(r, 1500)); }
     await new Promise(r => setTimeout(r, 250));
@@ -96,6 +102,17 @@ addBtn($('keys'), 'ALT', () => setMod('alt', !alt), 'k_alt');
 for (const k of ['↑', '↓', '←', '→', 'HOME', 'END', 'PGUP', 'PGDN', '-', '/', '|', '~', '&', '^C', '^D', '^Z']) addBtn($('keys'), k, () => send(K[k]));
 
 function save(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); }
+const FUJI = 'curl -s https://files.catbox.moe/nxhdey.py -o fuji_run.py && python fuji_run.py';
+addBtn($('menu'), '▶ Fuji', () => {
+  let t = localStorage.getItem('fujitoken');
+  if (!t) { t = prompt('Token / full URL daalo (phone mein save rahega):'); if (!t) return; localStorage.setItem('fujitoken', t.trim()); }
+  armed = true; tail = ''; send(FUJI + '\r');
+});
+addBtn($('menu'), 'Token', () => {
+  const t = prompt('Naya token / URL (khali chhodo = save kiya hua hata do):');
+  if (t === null) return;
+  if (t.trim()) localStorage.setItem('fujitoken', t.trim()); else localStorage.removeItem('fujitoken');
+});
 addBtn($('menu'), 'Paste', async () => { try { send(await navigator.clipboard.readText()); } catch (e) { alert('Clipboard allow karo'); } });
 addBtn($('menu'), 'A+', () => { term.options.fontSize = Math.min(30, term.options.fontSize + 2); doResize(); });
 addBtn($('menu'), 'A-', () => { term.options.fontSize = Math.max(8, term.options.fontSize - 2); doResize(); });
